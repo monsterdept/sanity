@@ -91,14 +91,14 @@ fn build_window(app: &tauri::AppHandle) {
 ///
 /// Managed as app state because a radio group has to be updated as a group: picking Dark
 /// means clearing Light and System, and the handler needs all three to do it.
-#[cfg(all(feature = "gui", target_os = "macos"))]
+#[cfg(feature = "gui")]
 pub struct ThemeMenu {
     pub light: tauri::menu::CheckMenuItem<tauri::Wry>,
     pub dark: tauri::menu::CheckMenuItem<tauri::Wry>,
     pub system: tauri::menu::CheckMenuItem<tauri::Wry>,
 }
 
-#[cfg(all(feature = "gui", target_os = "macos"))]
+#[cfg(feature = "gui")]
 impl ThemeMenu {
     /// Show `which` as the active one. Called from the menu handler and from the frontend
     /// on startup — the preference lives in the webview's localStorage, so Rust cannot
@@ -123,7 +123,16 @@ impl ThemeMenu {
 /// gives no way to insert items into the stock menu. Everything else here is a predefined
 /// item, so the standard behaviors (Hide, Quit, copy/paste, ⌘W) stay the system's rather
 /// than being reimplemented badly.
-#[cfg(all(feature = "gui", target_os = "macos"))]
+///
+/// **Windows and Linux get a menu bar on the window, and it carries everything that has no
+/// other way in.** Appearance and Export Report are reachable from nowhere else, so a
+/// window without this menu has no theme override and no PDF. What it leaves out is what
+/// those platforms already have or cannot honor: the Sanity submenu is a macOS convention
+/// (Hide and Hide Others exist nowhere else), Edit and Window exist on macOS only because
+/// the stock menu that provided ⌘C, ⌘V and ⌘M was replaced, and Install Command Line Tool
+/// links `current_exe`, which on Windows is not a name a shell runs and inside an AppImage is
+/// a mount that is gone once the app quits.
+#[cfg(feature = "gui")]
 fn build_menu(app: &tauri::AppHandle) -> tauri::Result<(tauri::menu::Menu<tauri::Wry>, ThemeMenu)> {
     use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
@@ -133,8 +142,10 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<(tauri::menu::Menu<tauri:
     // The first-run card offers this too, but onboarding is seen once and this is needed
     // whenever somebody wants the terminal half — so it lives where an app's one-off setup
     // actions belong, the same place editors put theirs.
+    #[cfg(target_os = "macos")]
     let install_cli =
         MenuItem::with_id(app, "install-cli", "Install Command Line Tool…", true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
     let app_menu = Submenu::with_items(
         app,
         "Sanity",
@@ -172,16 +183,34 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<(tauri::menu::Menu<tauri:
         true,
         Some("CmdOrCtrl+Shift+E"),
     )?;
+    #[cfg(target_os = "macos")]
     let file_menu = Submenu::with_items(
         app,
         "File",
         true,
         &[&open_item, &PredefinedMenuItem::separator(app)?, &report_item],
     )?;
+    // Exit is where Windows looks for it. GTK has no predefined Quit and drops the item
+    // without an error, so on Linux the File menu ends at the report and the window's close
+    // button is the way out — which is that platform's convention anyway.
+    #[cfg(not(target_os = "macos"))]
+    let file_menu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &open_item,
+            &PredefinedMenuItem::separator(app)?,
+            &report_item,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, Some("Exit"))?,
+        ],
+    )?;
 
     // Without an Edit menu the standard clipboard shortcuts stop working in text fields —
     // on macOS ⌘C and ⌘V are menu items, not free behavior, so replacing the stock menu
     // silently breaks typing anywhere until they are put back.
+    #[cfg(target_os = "macos")]
     let edit_menu = Submenu::with_items(
         app,
         "Edit",
@@ -208,14 +237,36 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<(tauri::menu::Menu<tauri:
         &[&Submenu::with_items(app, "Appearance", true, &[&light, &dark, &system])?],
     )?;
 
-    let window_menu = Submenu::with_items(
-        app,
-        "Window",
-        true,
-        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::close_window(app, None)?],
-    )?;
-    let menu =
-        Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])?;
+    #[cfg(target_os = "macos")]
+    let menu = {
+        let window_menu = Submenu::with_items(
+            app,
+            "Window",
+            true,
+            &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::close_window(app, None)?],
+        )?;
+        Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])?
+    };
+    // About is the one thing from the Sanity submenu worth carrying over: it is where the
+    // version is, which is the first question about any bug report. Named here because only
+    // macOS fills an empty `AboutMetadata` from the bundle; elsewhere the dialog shows only
+    // what it is handed.
+    #[cfg(not(target_os = "macos"))]
+    let menu = {
+        let info = app.package_info();
+        let about = AboutMetadata {
+            name: Some("Sanity".into()),
+            version: Some(info.version.to_string()),
+            ..Default::default()
+        };
+        let help_menu = Submenu::with_items(
+            app,
+            "Help",
+            true,
+            &[&PredefinedMenuItem::about(app, Some("About Sanity"), Some(about))?],
+        )?;
+        Menu::with_items(app, &[&file_menu, &view_menu, &help_menu])?
+    };
     Ok((menu, ThemeMenu { light, dark, system }))
 }
 
@@ -242,7 +293,6 @@ pub fn run_opening(repo: Option<std::path::PathBuf>) {
             // Off the launch path: `readdir` and `unlink` over a few hundred names, holding
             // nothing anybody is waiting for. See `reports::sweep_slots` for what it takes.
             std::thread::spawn(crate::reports::sweep_slots);
-            #[cfg(target_os = "macos")]
             {
                 use tauri::{Emitter, Manager};
                 match build_menu(_app.handle()) {

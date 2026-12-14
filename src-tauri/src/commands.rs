@@ -1270,7 +1270,6 @@ pub async fn function_history(
 /// built — without this the menu opens with System ticked whatever you last chose. The
 /// frontend calls it on mount and on every change; nothing is stored on this side, so the
 /// two cannot disagree about which is current.
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn sync_theme_menu(app: tauri::AppHandle, theme: String) {
     use tauri::Manager;
@@ -1278,11 +1277,6 @@ pub fn sync_theme_menu(app: tauri::AppHandle, theme: String) {
         themes.select(&theme);
     }
 }
-
-/// Nothing to sync where there is no app menu.
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-pub fn sync_theme_menu(_app: tauri::AppHandle, _theme: String) {}
 
 /// Stop the scan that is running. What the parse got through is kept in the scan cache; the
 /// tree is not, because half a tree understates the repo.
