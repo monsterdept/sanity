@@ -1404,6 +1404,21 @@ fn cli_link_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// What a `sanity` link should point at: the program a shell can go on running.
+///
+/// That is the running executable everywhere but an AppImage. An AppImage mounts itself
+/// somewhere under `/tmp` for as long as it runs, so `current_exe` names a file that is gone
+/// the moment the window closes, and a link to it is dangling from then on. The runtime
+/// exports `APPIMAGE` as the path of the image itself, which is the file that was
+/// downloaded and the one that starts the app again when run.
+fn cli_target() -> std::io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(image) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(image));
+    }
+    std::env::current_exe()
+}
+
 /// What `install_cli` did, or would do.
 #[derive(serde::Serialize)]
 pub struct CliLink {
@@ -1425,11 +1440,16 @@ pub struct CliLink {
 /// documentation — so the app offers the symlink, the way editors have always shipped their
 /// shell command.
 ///
-/// It links to the running executable rather than to a guessed bundle path: the app may be
-/// anywhere, and `current_exe` is the one thing that knows where.
+/// It links to the running program rather than to a guessed bundle path: the app may be
+/// anywhere, and the process is the one thing that knows where — see [`cli_target`].
 #[tauri::command]
 pub fn install_cli() -> Result<CliLink, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // See `CliState::available`. A link here would be a file named `sanity` with no `.exe`,
+    // which no Windows shell runs, in directories that are Unix paths.
+    if cfg!(windows) {
+        return Err("The Windows app has no command-line tool.".into());
+    }
+    let exe = cli_target().map_err(|e| e.to_string())?;
     let mut refused = Vec::new();
     for dir in cli_link_dirs() {
         if std::fs::create_dir_all(&dir).is_err() {
@@ -1476,6 +1496,11 @@ pub fn install_cli() -> Result<CliLink, String> {
 /// same reason `Harness::resolve` asks it.
 #[derive(serde::Serialize)]
 pub struct CliState {
+    /// Whether this build can be a terminal command at all. False on Windows, where the app
+    /// is a GUI-subsystem program: started from a terminal it has no console, so it returns
+    /// to the prompt at once and prints nothing. Pipes still reach it, which is why
+    /// `sanity mcp` works there and a person typing `sanity check` sees nothing.
+    available: bool,
     /// A `sanity` link exists in one of the places this app would write one.
     linked: bool,
     /// Where that link is, if it exists.
@@ -1496,8 +1521,9 @@ pub fn cli_status() -> CliState {
     let resolved = crate::harness::which("sanity")
         .or_else(|| crate::harness::via_login_shell("sanity"))
         .and_then(|p| std::fs::canonicalize(p).ok());
-    let here = std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok());
+    let here = cli_target().ok().and_then(|p| std::fs::canonicalize(p).ok());
     CliState {
+        available: !cfg!(windows),
         linked: found.is_some(),
         path: found.map(|p| p.display().to_string()),
         on_path: resolved.is_some(),

@@ -166,80 +166,86 @@ export function Empty({ onAdd }: { onAdd: () => void }) {
             </p>
           )}
 
-          {/* Demoted, deliberately. It used to be step one; it is now a second way to press
-              a button that is already on screen. */}
-          <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">
-            You can also start a read from a terminal with <code>sanity check</code>, and watch it
-            there. The backend spawns the same readers, no window required.
-          </p>
-
-          {/* **The one thing a DMG cannot do for you.** Homebrew puts `sanity` on PATH with
-              the cask's own `binary` stanza; a downloaded app is a bundle in /Applications
-              and nothing links out of it. `install_cli` has existed the whole time and
-              nothing ever called it, so the sentence above named a command a direct-download
-              user did not have.
-              A button rather than instructions, because the alternative is telling somebody
-              to add `Sanity.app/Contents/MacOS` to their PATH — which also puts
-              `sanity-scan`, `sanity-history` and two others there — or to write an alias no
-              script can see. */}
-          <div className="flex flex-col items-start gap-1.5">
-            {cli?.is_this_app ? (
-              // **A state, not a button.** Offering "Ensure CLI is on PATH" to somebody whose
-              // `sanity` already runs this app invites them to fix what is not broken, and
-              // the only way to learn the answer was to perform the action.
-              <p className="text-xs leading-relaxed text-[var(--agent-mark)]">
-                ✓ <code>sanity</code> is on your PATH
+          {/* Neither the terminal line nor the button on a build with no terminal command —
+              see `CliState.available`. Hidden until asked, so Windows does not flash them. */}
+          {cli?.available && (
+            <>
+              {/* Demoted, deliberately. It used to be step one; it is now a second way to press
+                  a button that is already on screen. */}
+              <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">
+                You can also start a read from a terminal with <code>sanity check</code>, and watch it
+                there. The backend spawns the same readers, no window required.
               </p>
-            ) : (
-              <>
-                {/* Points at something else. Named rather than silently relinked: the
-                    winning entry may be a Homebrew cask's, which this app did not write and
-                    cannot remove, and re-linking our own directory would not change which
-                    one PATH reaches first. Saying what runs is the part that helps. */}
-                {cli?.on_path && cli.resolved && (
-                  <p className="text-xs leading-relaxed text-[var(--warning)]">
-                    <code>sanity</code> runs a different build — <code>{cli.resolved}</code>
+
+              {/* **The one thing a DMG cannot do for you.** Homebrew puts `sanity` on PATH with
+                  the cask's own `binary` stanza; a downloaded app is a bundle in /Applications
+                  and nothing links out of it. `install_cli` has existed the whole time and
+                  nothing ever called it, so the sentence above named a command a direct-download
+                  user did not have.
+                  A button rather than instructions, because the alternative is telling somebody
+                  to add `Sanity.app/Contents/MacOS` to their PATH — which also puts
+                  `sanity-scan`, `sanity-history` and two others there — or to write an alias no
+                  script can see. */}
+              <div className="flex flex-col items-start gap-1.5">
+                {cli?.is_this_app ? (
+                  // **A state, not a button.** Offering "Ensure CLI is on PATH" to somebody whose
+                  // `sanity` already runs this app invites them to fix what is not broken, and
+                  // the only way to learn the answer was to perform the action.
+                  <p className="text-xs leading-relaxed text-[var(--agent-mark)]">
+                    ✓ <code>sanity</code> is on your PATH
                   </p>
+                ) : (
+                  <>
+                    {/* Points at something else. Named rather than silently relinked: the
+                        winning entry may be a Homebrew cask's, which this app did not write and
+                        cannot remove, and re-linking our own directory would not change which
+                        one PATH reaches first. Saying what runs is the part that helps. */}
+                    {cli?.on_path && cli.resolved && (
+                      <p className="text-xs leading-relaxed text-[var(--warning)]">
+                        <code>sanity</code> runs a different build — <code>{cli.resolved}</code>
+                      </p>
+                    )}
+                    <button
+                      onClick={() => {
+                        setLinking('working')
+                        void installCli()
+                          .then((r) => {
+                            setLinking(r)
+                            // Re-asked rather than inferred: `install_cli` knows it wrote a
+                            // link, and which `sanity` a SHELL reaches is a different question.
+                            void cliStatus().then(setCli)
+                          })
+                          .catch((e) => setLinking(String(e)))
+                      }}
+                      className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--secondary)] px-3.5 py-2 text-xs font-semibold hover:opacity-90"
+                    >
+                      {linking === 'working'
+                        ? 'Linking…'
+                        : cli?.on_path
+                          ? 'Point sanity at this app'
+                          : 'Ensure CLI is on PATH'}
+                    </button>
+                    {linking && linking !== 'working' && typeof linking === 'string' && (
+                      <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+                        {linking}
+                      </p>
+                    )}
+                    {/* Linked, and still not what a shell reaches — a different directory wins.
+                        That is the one outcome somebody has to fix themselves, so it says so
+                        instead of showing a tick. */}
+                    {linking && typeof linking !== 'string' && cli && !cli.is_this_app && (
+                      <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+                        Linked at <code>{linking.path}</code>
+                        {cli.resolved
+                          ? ` — but ${cli.resolved} comes first on your PATH.`
+                          : ' — add that directory to your PATH.'}
+                      </p>
+                    )}
+                  </>
                 )}
-                <button
-                  onClick={() => {
-                    setLinking('working')
-                    void installCli()
-                      .then((r) => {
-                        setLinking(r)
-                        // Re-asked rather than inferred: `install_cli` knows it wrote a
-                        // link, and which `sanity` a SHELL reaches is a different question.
-                        void cliStatus().then(setCli)
-                      })
-                      .catch((e) => setLinking(String(e)))
-                  }}
-                  className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--secondary)] px-3.5 py-2 text-xs font-semibold hover:opacity-90"
-                >
-                  {linking === 'working'
-                    ? 'Linking…'
-                    : cli?.on_path
-                      ? 'Point sanity at this app'
-                      : 'Ensure CLI is on PATH'}
-                </button>
-                {linking && linking !== 'working' && typeof linking === 'string' && (
-                  <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
-                    {linking}
-                  </p>
-                )}
-                {/* Linked, and still not what a shell reaches — a different directory wins.
-                    That is the one outcome somebody has to fix themselves, so it says so
-                    instead of showing a tick. */}
-                {linking && typeof linking !== 'string' && cli && !cli.is_this_app && (
-                  <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
-                    Linked at <code>{linking.path}</code>
-                    {cli.resolved
-                      ? ` — but ${cli.resolved} comes first on your PATH.`
-                      : ' — add that directory to your PATH.'}
-                  </p>
-                )}
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

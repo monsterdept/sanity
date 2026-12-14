@@ -2629,6 +2629,9 @@ export function onExportReport(cb: () => void): () => void {
  *  `sanity` on PATH — a Homebrew cask's and this app's — and the one that wins is a fact
  *  about PATH order, not about which window you are looking at. */
 export interface CliState {
+  /** Whether this build can be a terminal command at all — false on Windows, whose app is a
+   *  GUI program and prints nothing in a terminal. */
+  available: boolean
   linked: boolean
   path: string | null
   on_path: boolean
@@ -2640,6 +2643,7 @@ export interface CliState {
 
 export function cliStatus(): Promise<CliState> {
   return invoke<CliState>('cli_status').catch(() => ({
+    available: true,
     linked: false,
     path: null,
     on_path: false,
