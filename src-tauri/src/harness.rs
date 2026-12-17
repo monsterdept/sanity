@@ -449,7 +449,7 @@ impl Harness {
             home.as_ref().map(|h| h.join(".bun/bin")),
             home.as_ref().map(|h| h.join(".volta/bin")),
         ];
-        candidates.into_iter().flatten().map(|d| d.join(prog)).find(|p| is_runnable(p))
+        which_in(candidates.into_iter().flatten(), prog)
     }
 }
 
@@ -471,7 +471,47 @@ fn is_runnable(p: &Path) -> bool {
 /// Look a program up on the PATH this process inherited.
 pub fn which(prog: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(prog)).find(|p| is_runnable(p))
+    which_in(std::env::split_paths(&path), prog)
+}
+
+/// The first of `dirs` holding `prog` under a name this OS will run, in `dirs` order.
+fn which_in(dirs: impl IntoIterator<Item = PathBuf>, prog: &str) -> Option<PathBuf> {
+    let names = spellings(prog);
+    dirs.into_iter().find_map(|d| names.iter().map(|n| d.join(n)).find(|p| is_runnable(p)))
+}
+
+/// The file names a program called `prog` has on disk.
+///
+/// **On Windows a program is never its bare name.** The agent is `claude.exe`, or
+/// `claude.cmd` from npm, so joining a directory with `claude` found nothing on a machine
+/// where `where claude` finds it, and every `sanity check` stopped at "`claude` is not on
+/// PATH". Worse than missing it: npm also drops an extensionless `claude` beside the
+/// `.cmd` — a `sh` script for Git Bash, which CreateProcess cannot start — so a bare name
+/// is a match that cannot run. The extensions are PATHEXT's, in its order, as a shell
+/// tries them, kept to the four a process can be spawned from (`.vbs` and the like need a
+/// host program). A name that already has an extension is taken as written.
+fn spellings(prog: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        if Path::new(prog).extension().is_some() {
+            return vec![prog.to_string()];
+        }
+        const SPAWNABLE: [&str; 4] = [".com", ".exe", ".bat", ".cmd"];
+        let pathext = std::env::var("PATHEXT").unwrap_or_default().to_ascii_lowercase();
+        let mut exts: Vec<&str> = pathext
+            .split(';')
+            .map(str::trim)
+            .filter(|e| SPAWNABLE.contains(e))
+            .collect();
+        if exts.is_empty() {
+            exts = SPAWNABLE.to_vec();
+        }
+        exts.into_iter().map(|e| format!("{prog}{e}")).collect()
+    }
+    #[cfg(not(windows))]
+    {
+        vec![prog.to_string()]
+    }
 }
 
 /// Ask the user's login shell where a program is.
@@ -857,6 +897,51 @@ mod tests {
             "{} is invisible to an app launched from Finder",
             found.name()
         );
+    }
+
+    /// A program is found under the name its OS runs it by, not the name it is called.
+    ///
+    /// The directory holds what npm leaves on Windows: an extensionless `sh` script beside
+    /// the `.cmd`, and a `.ps1`. Windows must pass over the bare file — it exists and cannot
+    /// be started — and the `.ps1`, and take the `.cmd`, which comes first on PATH; alone,
+    /// the native installer's directory gives its `.exe`. On Unix the bare, executable name
+    /// is the program, and `agent.exe` is somebody else.
+    #[test]
+    fn a_program_is_found_by_the_name_its_os_runs() {
+        let npm = tempfile::tempdir().unwrap();
+        let native = tempfile::tempdir().unwrap();
+        let write = |dir: &Path, name: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p
+        };
+        let bare = write(npm.path(), "agent");
+        write(npm.path(), "agent.ps1");
+        let cmd = write(npm.path(), "agent.cmd");
+        let exe = write(native.path(), "agent.exe");
+        let path = || [npm.path().to_path_buf(), native.path().to_path_buf()];
+
+        let found = which_in(path(), "agent");
+        let native_only = which_in([native.path().to_path_buf()], "agent");
+        #[cfg(windows)]
+        {
+            assert_eq!(found.as_deref(), Some(cmd.as_path()), "took a file Windows cannot run");
+            assert_eq!(native_only.as_deref(), Some(exe.as_path()));
+            let _ = bare;
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(found.as_deref(), Some(bare.as_path()));
+            assert_eq!(native_only, None, "agent.exe is not `agent` on Unix");
+            let _ = &exe;
+        }
+        // Spelled with its extension, it is taken as written — on every OS.
+        assert_eq!(which_in(path(), "agent.cmd").as_deref(), Some(cmd.as_path()));
     }
 
     #[test]
